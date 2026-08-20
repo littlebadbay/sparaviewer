@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SNP Viewer · S参数与混合模式分析</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📊</text></svg>">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">S</span>
+    <div class="brand-text">
+      <h1>SNP Viewer</h1>
+      <p>Touchstone 参数查看 · 混合模式 (SDD/SDC/SCC/SCD) 分析</p>
+    </div>
+  </div>
+  <div class="topbar-actions">
+    <label class="btn btn-primary" for="file-input">
+      <svg viewBox="0 0 16 16" width="14" height="14"><path fill="currentColor" d="M8 1l4 4h-2.5v5h-3V5H4z"/><path fill="currentColor" d="M2 9v4h12V9h2v5a1 1 0 0 1-1 1H1a1 1 0 0 1-1-1V9z"/></svg>
+      导入 SNP 文件
+    </label>
+    <input type="file" id="file-input" accept=".s1p,.s2p,.s3p,.s4p,.snp,.sNp,.touchstone" hidden>
+    <button class="btn" id="btn-export-csv" disabled>导出 CSV</button>
+    <button class="btn" id="btn-export-png" disabled>保存 PNG</button>
+  </div>
+</header>
+
+<div id="drop-zone" class="drop-zone hidden">
+  <div class="drop-inner">
+    <div class="drop-icon">⇪</div>
+    <p>松开鼠标，导入 Touchstone (.sNp) 文件</p>
+  </div>
+</div>
+
+<main class="layout">
+  <!-- 左侧栏：摘要 + 差分对配置 -->
+  <aside class="sidebar">
+    <section class="card" id="summary-card">
+      <h2>文件摘要</h2>
+      <div id="summary-body" class="summary-empty">
+        <p>尚未导入文件</p>
+        <p class="hint">支持 Touchstone v1.0 / v2.0<br>.s1p ~ .sNp</p>
+      </div>
+    </section>
+
+    <section class="card" id="mm-config-card" hidden>
+      <h2>差分对配置</h2>
+      <div class="form-row">
+        <label for="pair-count">差分对数量</label>
+        <select id="pair-count">
+          <option value="1">1 对（2 端口）</option>
+          <option value="2">2 对（4 端口）</option>
+          <option value="custom">自定义</option>
+        </select>
+      </div>
+      <div id="pair-editor"></div>
+      <div class="form-row">
+        <button class="btn btn-primary btn-block" id="btn-apply-mm">应用并计算</button>
+      </div>
+      <p class="hint">每行一个差分对，填写组成该对的两个物理端口号（1 起始）。<br>默认：差分对1 = 端口1,2；差分对2 = 端口3,4。</p>
+    </section>
+
+    <section class="card" id="deembed-card" hidden>
+      <h2>去嵌配置</h2>
+      <div class="form-row">
+        <label>总测文件（夹具+DUT）</label>
+        <div class="file-row">
+          <input type="file" id="deembed-total-input" accept=".s1p,.s2p,.s3p,.s4p,.snp,.sNp,.touchstone">
+          <span class="file-name" id="deembed-total-name">未选择</span>
+        </div>
+      </div>
+      <div class="form-row">
+        <label>夹具文件（两侧相同则只需一个）</label>
+        <div class="file-row">
+          <input type="file" id="deembed-fixture-input" accept=".s1p,.s2p,.s3p,.s4p,.snp,.sNp,.touchstone">
+          <span class="file-name" id="deembed-fixture-name">未选择</span>
+        </div>
+      </div>
+      <div class="form-row">
+        <label>去嵌模式</label>
+        <select id="deembed-mode">
+          <option value="sym">对称（两侧夹具相同）</option>
+          <option value="asym">非对称（两端夹具不同）</option>
+        </select>
+      </div>
+      <div class="form-row" id="deembed-fixture2-row" hidden>
+        <label>远端夹具文件（非对称时）</label>
+        <div class="file-row">
+          <input type="file" id="deembed-fixture2-input" accept=".s1p,.s2p,.s3p,.s4p,.snp,.sNp,.touchstone">
+          <span class="file-name" id="deembed-fixture2-name">未选择</span>
+        </div>
+      </div>
+      <div class="form-row">
+        <button class="btn btn-primary btn-block" id="btn-apply-deembed" disabled>执行去嵌</button>
+      </div>
+    </section>
+
+    <section class="card" id="error-card" hidden>
+      <h2>⚠ 解析错误</h2>
+      <pre id="error-body"></pre>
+    </section>
+  </aside>
+
+  <!-- 右侧：图表区 -->
+  <section class="main">
+    <div class="tabs" id="tabs">
+      <button class="tab active" data-tab="sparam">S 参数</button>
+      <button class="tab" data-tab="mixedmode" disabled>混合模式</button>
+      <button class="tab" data-tab="deembed" disabled>去嵌</button>
+    </div>
+
+    <div class="toolbar" id="toolbar" hidden>
+      <div class="toolbar-group">
+        <span class="toolbar-label">显示：</span>
+        <button class="chip active" data-metric="dB">幅度 dB</button>
+        <button class="chip" data-metric="phase">相位 (deg)</button>
+        <button class="chip" data-metric="real">实部</button>
+        <button class="chip" data-metric="imag">虚部</button>
+      </div>
+      <div class="toolbar-group" id="curve-vis-group">
+        <span class="toolbar-label">曲线：</span>
+        <button class="chip" id="btn-show-port1">仅端口 1</button>
+        <button class="chip" id="btn-show-all">全部显示</button>
+        <button class="chip" id="btn-hide-all">全部隐藏</button>
+      </div>
+      <div class="toolbar-group" id="freq-input-group">
+        <span class="toolbar-label">频点：</span>
+        <input type="text" id="freq-input" placeholder="如 5.5 GHz / 5500 MHz">
+        <button class="chip" id="btn-freq-go">定位</button>
+        <button class="chip" id="btn-freq-clear">清除</button>
+      </div>
+      <div class="toolbar-group" id="legend-toggle-group">
+        <button class="chip" id="btn-toggle-legend">隐藏图例</button>
+        <button class="chip" id="btn-reset-zoom">重置缩放</button>
+      </div>
+    </div>
+
+    <div class="chart-panel" id="chart-panel">
+      <canvas id="chart-canvas"></canvas>
+      <div class="chart-overlay" id="chart-empty">
+        <div class="empty-box">
+          <div class="empty-icon">📊</div>
+          <p>请导入一个 Touchstone SNP 文件</p>
+          <p class="hint">例如 .s2p（2 端口）或 .s4p（4 端口）</p>
+        </div>
+      </div>
+      <div class="readout" id="readout" hidden></div>
+    </div>
+
+    <div class="statusbar" id="statusbar" hidden></div>
+  </section>
+</main>
+
+<script src="js/parser.js"></script>
+<script src="js/mixedmode.js"></script>
+<script src="js/deembed.js"></script>
+<script src="js/chart.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

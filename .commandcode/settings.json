@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Shell(git:*)",
+      "Shell(gh:*)",
+      "Shell(findstr:*)",
+      "Shell(where:*)"
+    ],
+    "deny": [],
+    "defaultMode": "default"
+  }
+}
