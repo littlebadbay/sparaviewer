@@ -191,6 +191,13 @@ select:focus, input:focus { outline: none; border-color: var(--accent); }
   width: 58px;
   text-align: center;
 }
+/* 自动配对模式（相邻/间隔）下输入框只读：弱化样式表示映射由模式生成 */
+.pair-row input:disabled {
+  color: var(--text-dim);
+  border-style: dashed;
+  background: transparent;
+  cursor: default;
+}
 .pair-row .pair-arrow { color: var(--text-dim); }
 
 /* ---------- 去嵌配置 ---------- */
