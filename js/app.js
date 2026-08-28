@@ -32,6 +32,7 @@
   const tabs = $$('.tab');
   const toolbar = $('#toolbar');
   const chips = $$('.chip[data-metric]');
+  const pairModeSel = $('#pair-mode');
   const pairCountSel = $('#pair-count');
   const pairEditor = $('#pair-editor');
   const btnApplyMm = $('#btn-apply-mm');
@@ -75,6 +76,7 @@
     tab: 'sparam',       // 'sparam' | 'mixedmode' | 'deembed'
     metric: 'dB',        // 'dB' | 'phase' | 'real' | 'imag'
     pairs: [],           // 当前差分对配置 [[1,2],...]
+    pairMode: 'adjacent',// 配对模式: 'adjacent'(相邻) | 'split'(间隔 i 与 i+N/2) | 'manual'(手动)
     visibility: 'port1', // 'port1' | 'all' | 'custom'
     markerFreq: null,    // 当前标记线频率 (Hz)
   };
@@ -147,6 +149,13 @@
     btnExportCsv.addEventListener('click', exportCSV);
     btnExportPng.addEventListener('click', exportPNG);
     btnApplyMm.addEventListener('click', applyMixedMode);
+    pairModeSel.addEventListener('change', () => {
+      state.pairMode = pairModeSel.value;
+      // 切换到自动模式（相邻/间隔）时按新模式重算映射；切到手动时保留当前映射作为编辑起点。
+      // 数量下拉的选项文案也随模式变化（含映射预览），需一并刷新。
+      refreshPairCountOptions(currentMmPorts());
+      rebuildPairEditor();
+    });
     pairCountSel.addEventListener('change', rebuildPairEditor);
 
     // 去嵌
@@ -216,7 +225,7 @@
         state.mmSource = 'file';
         state.deembedded = null;
         state.tab = 'sparam';
-        state.pairs = defaultPairs(data.ports);
+        state.pairs = [];   // 由 showMmConfig → rebuildPairEditor 按当前配对模式生成
         state.markerFreq = null;
         freqInput.value = '';
         chart.setMarkers([]);
@@ -243,10 +252,29 @@
     reader.readAsText(file);
   }
 
-  function defaultPairs(ports) {
+  /**
+   * 按配对模式自动生成差分对映射（1-based 端口号）。
+   * - adjacent（相邻）：[1,2], [3,4], [5,6] …
+   * - split（间隔）：第 i 对 = 端口 i 与端口 i+⌊N/2⌋，如 8 端口 → [1,5], [2,6], [3,7], [4,8]
+   *   （偏移固定取端口总数的一半，与多端口 VNA 的分侧约定一致）
+   */
+  function autoPairs(ports, count, mode) {
+    const P = Math.floor(ports / 2);
+    const n = Math.max(0, Math.min(count, P));
     const pairs = [];
-    for (let i = 0; i + 1 < ports; i += 2) pairs.push([i + 1, i + 2]);
+    if (mode === 'split') {
+      const half = Math.floor(ports / 2);
+      for (let i = 0; i < n; i++) pairs.push([i + 1, i + 1 + half]);
+    } else { // adjacent
+      for (let i = 0; i < n; i++) pairs.push([i * 2 + 1, i * 2 + 2]);
+    }
     return pairs;
+  }
+
+  /** 混合模式当前作用的数据源端口数（去嵌结果优先，其次导入文件） */
+  function currentMmPorts() {
+    const src = state.deembedded || state.file;
+    return src ? src.ports : 0;
   }
 
   // ---------- 摘要 ----------
@@ -268,56 +296,86 @@
     }
   }
 
-  function showMmConfig(d) {
-    mmConfigCard.hidden = false;
-    const P = Math.floor(d.ports / 2);
-    // 差分对数量：可选 1..P，不配置的差分对不显示
+  /** 差分对数量选项文案，随配对模式附带映射预览 */
+  function pairCountLabel(n, ports, mode) {
+    const preview = (pairs) => pairs.map(p => `${p[0]}-${p[1]}`).join(', ');
+    if (mode === 'split') {
+      const half = Math.floor(ports / 2);
+      const pairs = [[1, 1 + half]];
+      if (n > 1) pairs.push([2, 2 + half]);
+      return `${n} 对（${preview(pairs)}${n > 2 ? ', …' : ''}）`;
+    }
+    if (mode === 'manual') return `${n} 对（手动填写端口）`;
+    // adjacent
+    const pairs = [[1, 2]];
+    if (n > 1) pairs.push([3, 4]);
+    return `${n} 对（${preview(pairs)}${n > 2 ? ', …' : ''}）`;
+  }
+
+  /** 按端口数与当前配对模式刷新“差分对数量”下拉（尽量保留已选数量） */
+  function refreshPairCountOptions(ports) {
+    const P = Math.floor(ports / 2);
+    const prev = parseInt(pairCountSel.value, 10);
     let opts = '';
     for (let n = 1; n <= P; n++) {
-      opts += `<option value="${n}">${n} 对（前 ${n * 2} 端口）</option>`;
+      opts += `<option value="${n}">${pairCountLabel(n, ports, state.pairMode)}</option>`;
     }
     pairCountSel.innerHTML = opts;
-    pairCountSel.value = String(state.pairs.length || Math.min(P, 2));
+    const want = isFinite(prev) && prev >= 1 ? Math.min(prev, P) : P;
+    if (P >= 1) pairCountSel.value = String(want);
+  }
+
+  function showMmConfig(d) {
+    mmConfigCard.hidden = false;
+    // 差分对数量：可选 1..P，不配置的差分对不显示
+    refreshPairCountOptions(d.ports);
+    const P = Math.floor(d.ports / 2);
+    const want = Math.min(state.pairs.length || P, P);   // 默认选满全部对
+    if (P >= 1) pairCountSel.value = String(want);
     rebuildPairEditor();
     $('#tabs [data-tab="mixedmode"]').disabled = d.ports < 2;
-    // 若当前 pairs 数量超过新选择，截断
-    const want = parseInt(pairCountSel.value, 10);
-    state.pairs = state.pairs.slice(0, want);
-    rebuildPairEditor();
   }
 
   function rebuildPairEditor() {
-    const val = pairCountSel.value;
-    const P = parseInt(val, 10) || 0;
+    const P = parseInt(pairCountSel.value, 10) || 0;
+    const manual = state.pairMode === 'manual';
 
-    // 调整 state.pairs 数量
-    while (state.pairs.length < P) {
-      const used = new Set(state.pairs.flat());
-      let a = 1; while (used.has(a)) a++;
-      let b = a + 1; while (used.has(b)) b++;
-      state.pairs.push([a, b]);
+    if (manual) {
+      // 手动模式：保留用户已填端口；新增的空对智能挑选尚未占用的最小端口号
+      while (state.pairs.length < P) {
+        const used = new Set(state.pairs.flat());
+        let a = 1; while (used.has(a)) a++;
+        let b = a + 1; while (used.has(b)) b++;
+        state.pairs.push([a, b]);
+      }
+      state.pairs.length = Math.max(P, 0);
+    } else {
+      // 自动模式（相邻/间隔）：映射由模式唯一确定，直接重新生成
+      state.pairs = autoPairs(currentMmPorts(), P, state.pairMode);
     }
-    state.pairs.length = Math.max(P, 0);
 
     pairEditor.innerHTML = '';
     state.pairs.forEach((pair, i) => {
       const row = document.createElement('div');
       row.className = 'pair-row';
+      // 自动模式下输入框只读展示生成的映射；手动模式可编辑
       row.innerHTML = `
         <span class="pair-name">差分对 ${i + 1}</span>
-        <input type="text" inputmode="numeric" value="${pair[0]}" data-idx="${i}" data-slot="0">
+        <input type="text" inputmode="numeric" value="${pair[0]}" data-idx="${i}" data-slot="0" ${manual ? '' : 'disabled'}>
         <span class="pair-arrow">↔</span>
-        <input type="text" inputmode="numeric" value="${pair[1]}" data-idx="${i}" data-slot="1">`;
+        <input type="text" inputmode="numeric" value="${pair[1]}" data-idx="${i}" data-slot="1" ${manual ? '' : 'disabled'}>`;
       pairEditor.appendChild(row);
     });
-    pairEditor.querySelectorAll('input').forEach(inp => {
-      inp.addEventListener('change', () => {
-        const i = +inp.dataset.idx, slot = +inp.dataset.slot;
-        const v = parseInt(inp.value, 10);
-        if (isFinite(v) && v >= 1) state.pairs[i][slot] = v;
-        else inp.value = state.pairs[i][slot];
+    if (manual) {
+      pairEditor.querySelectorAll('input').forEach(inp => {
+        inp.addEventListener('change', () => {
+          const i = +inp.dataset.idx, slot = +inp.dataset.slot;
+          const v = parseInt(inp.value, 10);
+          if (isFinite(v) && v >= 1) state.pairs[i][slot] = v;
+          else inp.value = state.pairs[i][slot];
+        });
       });
-    });
+    }
   }
 
   // ---------- 去嵌 ----------
@@ -353,18 +411,11 @@
       // 用去嵌结果作为展示数据
       state.markerFreq = null;
       chart.setMarkers([]);
-      // 根据去嵌结果端口数重建差分对配置（默认逐对），并刷新配置 UI
-      const want = Math.floor(state.deembedded.ports / 2);
-      if (state.pairs.length !== want) {
-        state.pairs = defaultPairs(state.deembedded.ports);
-        // 刷新差分对数量下拉与编辑器
-        const sel = $('#pair-count');
-        let opts = '';
-        for (let n = 1; n <= want; n++) opts += `<option value="${n}">${n} 对（前 ${n * 2} 端口）</option>`;
-        sel.innerHTML = opts;
-        sel.value = String(want);
-        rebuildPairEditor();
-      }
+      // 根据去嵌结果端口数刷新差分对配置 UI（下拉选项 + 编辑器）。
+      // 自动模式（相邻/间隔）由 rebuildPairEditor 按新模式与端口数重算映射；
+      // 手动模式保留用户已填映射（若越界会在「应用并计算」时校验报错）。
+      refreshPairCountOptions(state.deembedded.ports);
+      rebuildPairEditor();
       // 去嵌后不自动计算混合模式：需用户先在左侧配置差分对，再点「应用并计算」
       state.mm = null;
       state.mmSource = 'deembed';   // 下一次「应用并计算」将作用于去嵌结果

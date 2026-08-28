@@ -48,18 +48,22 @@
     <section class="card" id="mm-config-card" hidden>
       <h2>差分对配置</h2>
       <div class="form-row">
-        <label for="pair-count">差分对数量</label>
-        <select id="pair-count">
-          <option value="1">1 对（2 端口）</option>
-          <option value="2">2 对（4 端口）</option>
-          <option value="custom">自定义</option>
+        <label for="pair-mode">配对模式</label>
+        <select id="pair-mode">
+          <option value="adjacent">相邻配对（1-2, 3-4…）</option>
+          <option value="split">间隔配对（i 与 i+½N，如 8 端口 1-5, 2-6…）</option>
+          <option value="manual">手动输入</option>
         </select>
+      </div>
+      <div class="form-row">
+        <label for="pair-count">差分对数量</label>
+        <select id="pair-count"></select>
       </div>
       <div id="pair-editor"></div>
       <div class="form-row">
         <button class="btn btn-primary btn-block" id="btn-apply-mm">应用并计算</button>
       </div>
-      <p class="hint">每行一个差分对，填写组成该对的两个物理端口号（1 起始）。<br>默认：差分对1 = 端口1,2；差分对2 = 端口3,4。</p>
+      <p class="hint">三种配对模式：<br>· <b>相邻</b>：对 i = 端口 2i−1 与 2i（1-2, 3-4, 5-6…）<br>· <b>间隔</b>：对 i = 端口 i 与 i+½N（N=端口总数；8 端口即 1-5, 2-6, 3-7, 4-8）<br>· <b>手动</b>：自行填写每对的两个物理端口号（1 起始）。<br>未配置的差分对不参与计算、不显示曲线。</p>
     </section>
 
     <section class="card" id="deembed-card" hidden>
